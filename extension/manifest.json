@@ -1,0 +1,30 @@
+
+{
+  "manifest_version": 3,
+  "name": "Job Import Agent",
+  "version": "1.0",
+  "description": "Import job postings into your resume-tailoring agent",
+  "permissions": ["storage"],
+  "host_permissions": [
+    "https://*.jobstreet.com/*",
+    "https://*.jobstreet.co.id/*",
+    "https://hk.jobsdb.com/*",
+    "http://localhost:8000/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*.jobstreet.com/job/*",
+        "https://*.jobstreet.co.id/job/*",
+        "https://*.jobsdb.com/job/*"
+      ],
+      "js": ["content.js"]
+    }
+  ],
+  "action": {
+    "default_title": "Job Import Agent"
+  }
+}

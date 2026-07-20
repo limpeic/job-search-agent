@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Search Settings</title>
+  <style>
+    body { font-family: -apple-system, sans-serif; max-width: 700px; margin: 40px auto; padding: 0 20px; }
+    a.back { display: inline-block; margin-bottom: 16px; color: #2563eb; text-decoration: none; }
+    .section { border: 1px solid #ddd; border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+    .section h2 { margin-top: 0; font-size: 16px; }
+    .section p.hint { color: #666; font-size: 13px; margin-top: -4px; }
+    .keyword-list { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+    .keyword-chip { background: #e0e7ff; color: #3730a3; padding: 4px 10px; border-radius: 12px; font-size: 13px; display: flex; align-items: center; gap: 6px; }
+    .keyword-chip button { background: none; border: none; cursor: pointer; color: #3730a3; font-size: 13px; padding: 0; }
+    input[type="text"] { padding: 6px 8px; border-radius: 4px; border: 1px solid #ccc; width: 240px; }
+    button.primary { background: #2563eb; color: white; border: none; padding: 8px 14px; border-radius: 6px; cursor: pointer; }
+    .save-hint { font-size: 12px; color: #16a34a; margin-left: 8px; display: none; }
+  </style>
+</head>
+<body>
+  <a class="back" href="dashboard.html">&larr; Back to dashboard</a>
+  <h1>Search Settings</h1>
+
+  <div class="section">
+    <h2>Search keywords</h2>
+    <p class="hint">Each keyword costs a separate Apify run when you scan, so keep this small and deliberate. The resume itself isn't used for search — it's what DeepSeek scores each result against after it's found.</p>
+    <div class="keyword-list" id="saved-list"></div>
+    <input type="text" id="new-keyword" placeholder="e.g. Business Analyst" onkeydown="if(event.key==='Enter'){addKeyword();}">
+    <button class="primary" onclick="addKeyword()">Add</button>
+    <span class="save-hint" id="save-hint">Saved</span>
+  </div>
+
+  <script src="common.js"></script>
+  <script>
+    let savedKeywords = [];
+
+    async function load() {
+      const data = await fetch(`${BASE_URL}/search-keywords`).then(r => r.json());
+      savedKeywords = data.keywords;
+      renderSaved();
+    }
+
+    function renderSaved() {
+      document.getElementById('saved-list').innerHTML = savedKeywords.map(k => `
+        <span class="keyword-chip">${escapeHtml(k)}<button onclick="removeKeyword('${encodeURIComponent(k)}')">×</button></span>
+      `).join('') || '<span style="color:#999;font-size:13px;">None yet</span>';
+    }
+
+    async function persistKeywords() {
+      await fetch(`${BASE_URL}/search-keywords`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ keywords: savedKeywords })
+      });
+      const hint = document.getElementById('save-hint');
+      hint.style.display = 'inline';
+      clearTimeout(persistKeywords._t);
+      persistKeywords._t = setTimeout(() => { hint.style.display = 'none'; }, 1500);
+      renderSaved();
+    }
+
+    function addKeyword() {
+      const input = document.getElementById('new-keyword');
+      const kw = input.value.trim();
+      if (!kw) return;
+      if (!savedKeywords.some(k => k.toLowerCase() === kw.toLowerCase())) {
+        savedKeywords.push(kw);
+        persistKeywords();
+      }
+      input.value = '';
+    }
+
+    function removeKeyword(encodedKw) {
+      const kw = decodeURIComponent(encodedKw);
+      savedKeywords = savedKeywords.filter(k => k !== kw);
+      persistKeywords();
+    }
+
+    load();
+  </script>
+</body>
+</html>

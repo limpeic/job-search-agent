@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Posting Detail</title>
+  <style>
+    body { font-family: -apple-system, sans-serif; max-width: 800px; margin: 40px auto; padding: 0 20px; }
+    a.back { display: inline-block; margin-bottom: 16px; color: #2563eb; text-decoration: none; }
+    .meta { color: #666; font-size: 14px; margin-bottom: 12px; }
+    .description { line-height: 1.5; background: #f9fafb; padding: 14px; border-radius: 8px; font-size: 14px; margin-bottom: 20px; }
+    .description p { margin: 0 0 10px 0; }
+    .description ul { margin: 0 0 14px 0; padding-left: 22px; }
+    .description li { margin-bottom: 4px; }
+    .description .jd-header { font-weight: 700; font-size: 15px; margin: 16px 0 8px 0; }
+    .description .jd-header:first-child { margin-top: 0; }
+    .section { border: 1px solid #ddd; border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+    .section h2 { margin-top: 0; font-size: 16px; }
+    label { display: block; font-size: 13px; color: #444; margin-top: 10px; margin-bottom: 4px; }
+    select, input[type="date"], textarea, input[type="file"] { padding: 6px 8px; border-radius: 4px; border: 1px solid #ccc; font-family: inherit; }
+    textarea { width: 100%; box-sizing: border-box; min-height: 70px; }
+    .tags { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 4px; }
+    .tag-chip { padding: 2px 8px; border-radius: 12px; font-size: 12px; display: flex; align-items: center; gap: 4px; }
+    .tag-chip button { background: none; border: none; cursor: pointer; font-size: 12px; padding: 0; }
+    .tag-input { border: 1px dashed #bbb; border-radius: 12px; padding: 2px 8px; font-size: 12px; width: 100px; }
+    button.primary { background: #2563eb; color: white; border: none; padding: 8px 14px; border-radius: 6px; cursor: pointer; }
+    .result { margin-top: 12px; padding: 12px; background: #f9fafb; border-radius: 6px; font-size: 14px; }
+    .save-hint { font-size: 12px; color: #16a34a; margin-left: 8px; }
+  </style>
+</head>
+<body>
+  <a class="back" href="dashboard.html">&larr; Back to dashboard</a>
+  <div id="content">Loading...</div>
+
+  <script src="common.js"></script>
+  <script>
+    const postingId = new URLSearchParams(window.location.search).get('id');
+    let posting = null;
+
+    async function load() {
+      const res = await fetch(`${BASE_URL}/postings/${postingId}`);
+      if (!res.ok) {
+        document.getElementById('content').innerHTML = '<p>Posting not found.</p>';
+        return;
+      }
+      posting = await res.json();
+      render();
+    }
+
+    // Job descriptions arrive as scraped plain text (no tags), so section
+    // headers and bullet lists have to be inferred from line shape:
+    // a short line with no sentence-ending punctuation (or ending in ":")
+    // reads as a header; runs of 2+ such lines in a row read as a list.
+    function isHeaderLine(line) {
+      if (line.endsWith(':')) return true;
+      const wordCount = line.split(/\s+/).length;
+      return wordCount <= 8 && !/[.!?]$/.test(line);
+    }
+
+    function formatDescriptionHtml(text) {
+      const lines = (text || '').split('\n').map(l => l.trim()).filter(Boolean);
+      const sections = [];
+      let current = { header: null, lines: [] };
+
+      for (const line of lines) {
+        if (isHeaderLine(line)) {
+          if (current.header !== null || current.lines.length) sections.push(current);
+          current = { header: line, lines: [] };
+        } else {
+          current.lines.push(line);
+        }
+      }
+      sections.push(current);
+
+      return sections.map(section => {
+        let html = '';
+        if (section.header) html += `<div class="jd-header">${escapeHtml(section.header)}</div>`;
+        if (section.lines.length === 1) {
+          html += `<p>${escapeHtml(section.lines[0])}</p>`;
+        } else if (section.lines.length > 1) {
+          html += `<ul>${section.lines.map(l => `<li>${escapeHtml(l)}</li>`).join('')}</ul>`;
+        }
+        return html;
+      }).join('');
+    }
+
+    function currentTags() {
+      return (posting.tags || '').split(',').map(t => t.trim()).filter(Boolean);
+    }
+
+    async function patchPosting(body) {
+      const res = await fetch(`${BASE_URL}/postings/${postingId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      posting = await res.json();
+      flashSaved();
+    }
+
+    function flashSaved() {
+      const hint = document.getElementById('save-hint');
+      if (!hint) return;
+      hint.style.display = 'inline';
+      clearTimeout(flashSaved._t);
+      flashSaved._t = setTimeout(() => { hint.style.display = 'none'; }, 1500);
+    }
+
+    function render() {
+      const tagChips = currentTags().map(t => {
+        const c = tagColor(t);
+        return `<span class="tag-chip" style="background:${c.bg};color:${c.text};">${escapeHtml(t)}<button onclick="removeTag('${encodeURIComponent(t)}')" style="color:${c.text};">×</button></span>`;
+      }).join('');
+
+      const fitSection = posting.fit_score != null
+        ? renderFitResultHtml({
+            fit_match_score: posting.fit_score,
+            fit_match_reasoning: posting.fit_reasoning,
+            missing_skills: posting.fit_missing_skills ? JSON.parse(posting.fit_missing_skills) : []
+          })
+        : '<p>Not checked yet.</p>';
+
+      const tailoredHtml = posting.tailored_resume_json
+        ? renderTailoredResultHtml(JSON.parse(posting.tailored_resume_json))
+        : '';
+
+      const resumeFileHtml = posting.resume_file_path
+        ? `<p>Submitted: <a href="${BASE_URL}/dashboard/${posting.resume_file_path}" target="_blank">${escapeHtml(posting.resume_file_path.split('/').pop())}</a>
+           &nbsp;<button onclick="document.getElementById('resume-file-input').style.display='inline-block'">Replace</button></p>`
+        : '';
+
+      document.getElementById('content').innerHTML = `
+        <h1>${escapeHtml(posting.title)}</h1>
+        <div class="meta">${escapeHtml(posting.company)} · ${escapeHtml(posting.location || 'Location not listed')} ${posting.salary ? '· ' + escapeHtml(posting.salary) : ''}</div>
+        <a class="back" href="${escapeHtml(posting.url)}" target="_blank">View original posting &rarr;</a>
+
+        <div class="description">${formatDescriptionHtml(posting.description)}</div>
+
+        <div class="section">
+          <h2>Fit</h2>
+          ${fitSection}
+        </div>
+
+        <div class="section">
+          <h2>Tailored Resume <span id="save-hint" class="save-hint" style="display:none;">Saved</span></h2>
+          <button class="primary" id="tailor-btn">Generate / Refresh Tailored Resume</button>
+          <div class="result" id="tailor-result">${tailoredHtml}</div>
+        </div>
+
+        <div class="section">
+          <h2>Tracking</h2>
+          <label>Status</label>
+          <select id="status-select">
+            ${['saved','applied','interview','rejected'].map(s => `<option value="${s}" ${posting.status === s ? 'selected' : ''}>${s}</option>`).join('')}
+          </select>
+
+          <label>Date applied</label>
+          <input type="date" id="date-applied" value="${posting.date_applied || ''}">
+
+          <label>Interview date</label>
+          <input type="date" id="interview-date" value="${posting.interview_date || ''}">
+
+          <label>Notes</label>
+          <textarea id="notes">${escapeHtml(posting.notes || '')}</textarea>
+
+          <label>Tags</label>
+          <div class="tags">
+            ${tagChips}
+            <input class="tag-input" placeholder="+ tag"
+              onkeydown="if(event.key==='Enter'){addTag(this.value); this.value='';}">
+          </div>
+
+          <label>Submitted resume file</label>
+          ${resumeFileHtml}
+          <input type="file" id="resume-file-input" accept=".pdf,.docx" style="${posting.resume_file_path ? 'display:none;' : ''}">
+          <button id="upload-btn">Upload</button>
+        </div>
+      `;
+
+      document.getElementById('status-select').addEventListener('change', (e) => patchPosting({ status: e.target.value }));
+      document.getElementById('date-applied').addEventListener('change', (e) => patchPosting({ date_applied: e.target.value }));
+      document.getElementById('interview-date').addEventListener('change', (e) => patchPosting({ interview_date: e.target.value }));
+      document.getElementById('notes').addEventListener('blur', (e) => patchPosting({ notes: e.target.value }));
+      document.getElementById('tailor-btn').addEventListener('click', tailorResume);
+      document.getElementById('upload-btn').addEventListener('click', uploadResumeFile);
+    }
+
+    async function addTag(rawTag) {
+      const tag = rawTag.trim();
+      if (!tag) return;
+      await patchPosting({ tags: Array.from(new Set([...currentTags(), tag])) });
+      render();
+    }
+
+    async function removeTag(encodedTag) {
+      const tag = decodeURIComponent(encodedTag);
+      await patchPosting({ tags: currentTags().filter(t => t !== tag) });
+      render();
+    }
+
+    async function tailorResume() {
+      const resultBox = document.getElementById('tailor-result');
+      resultBox.innerHTML = 'Tailoring... (this can take a moment)';
+      const res = await fetch(`${BASE_URL}/tailor/${postingId}`, { method: 'POST' });
+      const result = await res.json();
+      resultBox.innerHTML = renderTailoredResultHtml(result);
+      posting.fit_score = result.fit_match_score;
+      posting.fit_reasoning = result.fit_match_reasoning;
+    }
+
+    async function uploadResumeFile() {
+      const input = document.getElementById('resume-file-input');
+      if (!input.files.length) return;
+      const formData = new FormData();
+      formData.append('file', input.files[0]);
+      const res = await fetch(`${BASE_URL}/postings/${postingId}/resume-file`, { method: 'POST', body: formData });
+      if (!res.ok) {
+        const err = await res.json();
+        alert(err.detail || 'Upload failed');
+        return;
+      }
+      const result = await res.json();
+      posting.resume_file_path = result.resume_file_path;
+      render();
+    }
+
+    load();
+  </script>
+</body>
+</html>

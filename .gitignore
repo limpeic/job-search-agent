@@ -1,0 +1,16 @@
+# Secrets — never commit
+backend/.env
+backend/credentials/
+
+# Personal data — real resume, real search history, real tracked postings
+backend/resume_data.json
+backend/search_keywords.json
+backend/job_agent.db
+backend/static/resume-files/
+
+# Python
+__pycache__/
+*.pyc
+
+# OS cruft
+.DS_Store

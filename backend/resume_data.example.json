@@ -1,0 +1,78 @@
+{
+  "profile": {
+    "name": "Jordan Rivera",
+    "email": "jordan.rivera@example.com",
+    "phone": "+1 555-0100",
+    "location": "Toronto, Canada",
+    "summary": "Open to relocation; eligible to work in Canada."
+  },
+  "experience": [
+    {
+      "company": "Northwind Analytics",
+      "title": "Business Analyst",
+      "location": "Toronto, Canada",
+      "start_date": "Jan 2024",
+      "end_date": "Present",
+      "bullets": [
+        "Gathered requirements from cross-functional stakeholders and translated them into user stories and process flows for a software delivery team.",
+        "Mapped and optimized end-to-end operational workflows, reducing average turnaround time by 20%.",
+        "Built automated dashboards in Power BI consolidating data from three business units, cutting manual reporting time by 70%.",
+        "Partnered with engineering throughout Agile sprints, supporting backlog refinement and UAT."
+      ]
+    },
+    {
+      "company": "Fictional Freight Co.",
+      "title": "Data Analyst Intern",
+      "location": "Remote",
+      "start_date": "May 2023",
+      "end_date": "Aug 2023",
+      "bullets": [
+        "Analyzed 200+ shipment records to identify which routes drove disproportionate cost, informing pricing recommendations.",
+        "Cleaned and optimized internal CRM data, improving reliability and reducing cross-team errors.",
+        "Built automated Excel dashboards for forecasting, contributing to a 10% increase in on-time delivery estimates."
+      ]
+    }
+  ],
+  "projects": [
+    {
+      "name": "Sample Data Pipeline",
+      "role": "Solo project",
+      "start_date": "2023",
+      "end_date": "2023",
+      "bullets": [
+        "Built a small ETL pipeline in Python to aggregate public transit data and visualize ridership trends."
+      ]
+    }
+  ],
+  "education": [
+    {
+      "school": "Sample State University",
+      "degree": "B.Sc. in Mathematics",
+      "start_date": "2019",
+      "end_date": "2023"
+    }
+  ],
+  "skills": [
+    "Python",
+    "SQL",
+    "Power BI",
+    "Excel",
+    "JIRA",
+    "Git/GitHub"
+  ],
+  "certifications": [
+    {
+      "name": "Sample Analytics Certificate",
+      "issuer": "Example Institute",
+      "date": "2023"
+    }
+  ],
+  "extra_sections": [
+    {
+      "section_type": "Language",
+      "title": "",
+      "description": "Fluent in English. Conversational in French.",
+      "date": ""
+    }
+  ]
+}
