@@ -40,6 +40,11 @@ It was built to solve a real, ongoing job search, and along the way to learn Pyt
 - Also syncs automatically in the background whenever you update a tracker field, so the sheet never really goes stale.
 - Repeat syncs update existing rows in place rather than duplicating them.
 
+### Conversational AI chat (DeepSeek)
+- **Dashboard-wide chat** (`chat.html`): ask questions about your tracked postings in plain language — "which postings mention Power BI," "how many jobs have I applied to this week," "which tag has the best interview rate." It uses DeepSeek with tool-calling, so it queries your real posting data (title, company, status, tags, fit score, dates) before answering rather than guessing at numbers.
+- **Per-posting chat**, embedded on a posting's detail page: once a tailored resume exists for that posting, ask about it directly — why a bullet's phrased the way it is, what a particular gap means, how the ATS and fit scores break down. Answers are grounded in that specific posting's tailored resume data.
+- Both are **strictly read-only**. They can look things up and explain, but can't edit a tag, change a status, trigger a scan, or regenerate a tailored resume — anything that actually changes your data still happens through the existing buttons, not through chat.
+
 ## Architecture
 
 ```
@@ -49,16 +54,19 @@ Chrome Extension (vanilla JS)          FastAPI Backend (Python)              SQL
 │  scrapes the page,        │──────────▶│ database.py — all queries │───────▶│ fit_cache│
 │  renders inline UI         │           │ tailoring.py — Claude /   │        │ discovered│
 │ background.js              │           │   DeepSeek calls          │        │ _postings │
-│  relays to backend          │           │ sources/ — pluggable      │        └──────────┘
-└─────────────────────────┘            │   discovery platforms      │
+│  relays to backend          │           │ chat.py — DeepSeek chat   │        └──────────┘
+└─────────────────────────┘            │   (tool-calling + Q&A)    │
+                                        │ sources/ — pluggable      │
+                                        │   discovery platforms      │
                                         │ static/*.html — dashboard  │
                                         │   (served by the same app,│
                                         │   no separate frontend)   │
                                         └──────────────────────────┘
                                               │              │
                                        Claude API      DeepSeek API
-                                    (tailoring only)   (fit scoring +
-                                                       discovery triage)
+                                    (tailoring only)   (fit scoring,
+                                                       discovery triage,
+                                                       + chat)
 ```
 
 The extension is the *intake* side (getting postings in with zero manual data entry); the FastAPI backend is everything else — it also serves the dashboard directly as static HTML with a handful of `<script>` tags, no build step, no frontend framework. SQLite is a single file (`backend/job_agent.db`) — no server to set up.
@@ -68,7 +76,7 @@ The extension is the *intake* side (getting postings in with zero manual data en
 The system deliberately splits AI work by how often it runs and how much the output quality matters:
 
 - **Claude (Anthropic)** writes the one artifact a human actually submits to an employer — the tailored resume. It runs once per posting you choose to tailor (then the result is cached), so using a stronger, pricier model there is cheap in aggregate and the quality difference is worth it.
-- **DeepSeek** handles everything high-volume and closer to classification than writing: scoring fit for *every* posting (imported manually or discovered automatically) and extracting required-skill lists for comparison. This can mean dozens of calls in a single discovery scan. A cheaper model keeps that recurring cost low, and a short score + reasoning + list doesn't need the same level of nuance a rewritten resume does.
+- **DeepSeek** handles everything high-volume, classification-like, or conversational rather than a one-shot piece of writing: scoring fit for *every* posting (imported manually or discovered automatically), extracting required-skill lists for comparison, and the chat features (dashboard-wide Q&A and per-posting resume discussion). A discovery scan alone can mean dozens of fit-scoring calls, and chat is naturally low-stakes, read-only back-and-forth — neither needs the nuance a submitted, human-facing resume does. A cheaper model keeps the recurring cost down across all of it.
 
 More technical detail (exact models, prompts, and how the split plays out in each endpoint) is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -147,6 +155,7 @@ If you reload the extension after making changes, refresh any already-open job p
 4. **Track** — set status, dates, notes, and tags right on the same page; optionally attach the actual resume file you submitted.
 5. **Discover** *(optional)* — save a few search keywords in Settings, click "Scan for Jobs." New matches get deduplicated against everything you already have and pre-scored, then wait for your review in the Discovered Jobs queue — approve the ones worth tracking, dismiss the rest.
 6. **Sync** *(optional)* — click "Sync to Sheets," or just keep using the dashboard — tracker edits sync automatically in the background.
+7. **Or just ask** *(optional)* — instead of clicking through the dashboard, use the Chat page (or the embedded chat on a posting's detail page) to ask about your data directly: "how many roles have I applied to this week," "why does this gap matter," "which tag's converting best." It's read-only — it can look things up and explain, but every actual change still happens through the buttons above.
 
 ## Further reading
 

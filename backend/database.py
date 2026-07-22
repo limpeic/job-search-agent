@@ -1,5 +1,6 @@
 import sqlite3
 import json
+from datetime import datetime, timezone
 
 DB_PATH = "job_agent.db" # SQLite will create this file automatically the first time you connect to it. 
 
@@ -53,6 +54,18 @@ def init_db():
             content_hash TEXT UNIQUE,
             posted_date TEXT,
             scanned_at TEXT
+        )
+    """)
+    # Content hashes that were intentionally removed (a posting deleted, or a
+    # discovered posting dismissed). Once a row is gone from both `postings`
+    # and `discovered_postings`, its hash disappears from those tables too —
+    # without this, the next scan has no memory that it was rejected on
+    # purpose and re-inserts it as if it were new.
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS dismissed_hashes (
+            content_hash TEXT PRIMARY KEY,
+            reason TEXT,
+            dismissed_at TEXT
         )
     """)
     # Add caching columns if they don't already exist
@@ -129,6 +142,29 @@ def get_posting_by_id(posting_id: int):
     ).fetchone()
     conn.close()
     return dict(row) if row else None # converts it to a usable dictionary, or returns None cleanly if no posting has that ID
+
+
+# Returns the deleted row (as a dict) so callers can clean up whatever it
+# referenced (resume file, synced Sheet row) without a separate lookup —
+# or None if there was nothing to delete.
+def delete_posting(posting_id: int):
+    conn = get_connection()
+    row = conn.execute("SELECT * FROM postings WHERE id = ?", (posting_id,)).fetchone()
+    if not row:
+        conn.close()
+        return None
+    conn.execute("DELETE FROM postings WHERE id = ?", (posting_id,))
+    _record_dismissed_hash(conn, row["content_hash"], "deleted_posting")
+    conn.commit()
+    conn.close()
+    return dict(row)
+
+
+def _record_dismissed_hash(conn, content_hash, reason):
+    conn.execute(
+        "INSERT OR IGNORE INTO dismissed_hashes (content_hash, reason, dismissed_at) VALUES (?, ?, ?)",
+        (content_hash, reason, datetime.now(timezone.utc).isoformat())
+    )
 
 # json used to store the missing_skills list and full tailored result as text in the database, since SQLite columns are flat, not nested structures.
 def save_fit_result(posting_id, fit_score, fit_reasoning, missing_skills, resume_hash):
@@ -258,13 +294,16 @@ def save_required_skills(posting_id, skills, prompt_hash):
 
 
 def get_all_known_content_hashes():
-    """Union of content_hash across postings and discovered_postings — the
-    dedup check a scan runs against before inserting anything new."""
+    """Union of content_hash across postings, discovered_postings, and
+    dismissed_hashes — the dedup check a scan runs against before inserting
+    anything new. dismissed_hashes is what keeps a deleted/dismissed posting
+    from resurfacing once its row is gone from the other two tables."""
     conn = get_connection()
     postings_hashes = {r["content_hash"] for r in conn.execute("SELECT content_hash FROM postings").fetchall()}
     discovered_hashes = {r["content_hash"] for r in conn.execute("SELECT content_hash FROM discovered_postings").fetchall()}
+    dismissed_hashes = {r["content_hash"] for r in conn.execute("SELECT content_hash FROM dismissed_hashes").fetchall()}
     conn.close()
-    return postings_hashes | discovered_hashes
+    return postings_hashes | discovered_hashes | dismissed_hashes
 
 
 def insert_discovered_posting(title, company, description, salary, location, url, content_hash, posted_date, scanned_at):
@@ -334,7 +373,15 @@ def approve_discovered_postings(ids):
 
 
 def dismiss_discovered_postings(ids):
+    if not ids:
+        return
     conn = get_connection()
+    placeholders = ",".join("?" * len(ids))
+    rows = conn.execute(
+        f"SELECT content_hash FROM discovered_postings WHERE id IN ({placeholders})", ids
+    ).fetchall()
+    for row in rows:
+        _record_dismissed_hash(conn, row["content_hash"], "dismissed_discovered")
     conn.executemany("DELETE FROM discovered_postings WHERE id = ?", [(did,) for did in ids])
     conn.commit()
     conn.close()

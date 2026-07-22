@@ -22,8 +22,18 @@
     .tag-chip button { background: none; border: none; cursor: pointer; font-size: 12px; padding: 0; }
     .tag-input { border: 1px dashed #bbb; border-radius: 12px; padding: 2px 8px; font-size: 12px; width: 100px; }
     button.primary { background: #2563eb; color: white; border: none; padding: 8px 14px; border-radius: 6px; cursor: pointer; }
+    button.btn-danger { background: #dc2626; color: white; border: none; padding: 8px 14px; border-radius: 6px; cursor: pointer; }
     .result { margin-top: 12px; padding: 12px; background: #f9fafb; border-radius: 6px; font-size: 14px; }
     .save-hint { font-size: 12px; color: #16a34a; margin-left: 8px; }
+    #posting-chat-log { border: 1px solid #ddd; border-radius: 8px; padding: 12px; max-height: 320px; overflow-y: auto; background: #fafafa; margin-bottom: 8px; }
+    .chat-msg { margin-bottom: 10px; line-height: 1.4; }
+    .chat-msg .chat-role { font-weight: 600; font-size: 12px; margin-bottom: 2px; }
+    .chat-msg.user .chat-role { color: #2563eb; }
+    .chat-msg.assistant .chat-role { color: #166534; }
+    .chat-msg .chat-bubble { white-space: pre-wrap; font-size: 14px; }
+    .chat-msg.thinking .chat-bubble { color: #888; font-style: italic; }
+    .chat-input-row { display: flex; gap: 8px; }
+    .chat-input-row input[type="text"] { flex: 1; padding: 6px 8px; border-radius: 6px; border: 1px solid #ccc; font-family: inherit; }
   </style>
 </head>
 <body>
@@ -35,6 +45,11 @@
     const postingId = new URLSearchParams(window.location.search).get('id');
     let posting = null;
 
+    // Client-side echo of the chat, since render() fully replaces #content
+    // (and thus wipes #posting-chat-log) on every unrelated edit — redrawing
+    // from this array is what makes the conversation survive those re-renders.
+    let postingChatMessages = [];
+
     async function load() {
       const res = await fetch(`${BASE_URL}/postings/${postingId}`);
       if (!res.ok) {
@@ -42,6 +57,12 @@
         return;
       }
       posting = await res.json();
+      postingChatMessages.push({
+        role: 'assistant',
+        text: posting.tailored_resume_json
+          ? "Ask me anything about this tailored resume — why a bullet's phrased a certain way, what a gap means, how the scores break down."
+          : "Once you generate a tailored resume for this posting, I can help explain it — nothing to discuss just yet."
+      });
       render();
     }
 
@@ -146,6 +167,15 @@
         </div>
 
         <div class="section">
+          <h2>Ask about this tailored resume</h2>
+          <div id="posting-chat-log"></div>
+          <div class="chat-input-row">
+            <input type="text" id="posting-chat-input" placeholder="e.g. Why is this bullet phrased this way?">
+            <button class="primary" id="posting-chat-send">Send</button>
+          </div>
+        </div>
+
+        <div class="section">
           <h2>Tracking</h2>
           <label>Status</label>
           <select id="status-select">
@@ -173,6 +203,11 @@
           <input type="file" id="resume-file-input" accept=".pdf,.docx" style="${posting.resume_file_path ? 'display:none;' : ''}">
           <button id="upload-btn">Upload</button>
         </div>
+
+        <div class="section">
+          <h2>Danger Zone</h2>
+          <button class="btn-danger" id="delete-btn">Delete Posting</button>
+        </div>
       `;
 
       document.getElementById('status-select').addEventListener('change', (e) => patchPosting({ status: e.target.value }));
@@ -181,6 +216,85 @@
       document.getElementById('notes').addEventListener('blur', (e) => patchPosting({ notes: e.target.value }));
       document.getElementById('tailor-btn').addEventListener('click', tailorResume);
       document.getElementById('upload-btn').addEventListener('click', uploadResumeFile);
+      document.getElementById('delete-btn').addEventListener('click', deletePosting);
+
+      document.getElementById('posting-chat-send').addEventListener('click', sendPostingChatMessage);
+      document.getElementById('posting-chat-input').addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') sendPostingChatMessage();
+      });
+      renderPostingChatLog();
+    }
+
+    function renderPostingChatLog() {
+      const log = document.getElementById('posting-chat-log');
+      if (!log) return;
+      log.innerHTML = postingChatMessages.map(m => `
+        <div class="chat-msg ${m.role}${m.thinking ? ' thinking' : ''}">
+          <div class="chat-role">${m.role === 'user' ? 'You' : 'Assistant'}</div>
+          <div class="chat-bubble">${escapeHtml(m.text)}</div>
+        </div>
+      `).join('');
+      log.scrollTop = log.scrollHeight;
+    }
+
+    async function sendPostingChatMessage() {
+      const input = document.getElementById('posting-chat-input');
+      const text = input.value.trim();
+      if (!text) return;
+      input.value = '';
+      postingChatMessages.push({ role: 'user', text });
+
+      const thinkingMsg = { role: 'assistant', text: 'Thinking...', thinking: true };
+      postingChatMessages.push(thinkingMsg);
+      renderPostingChatLog();
+
+      const sendBtn = document.getElementById('posting-chat-send');
+      sendBtn.disabled = true;
+      input.disabled = true;
+
+      try {
+        const res = await fetch(`${BASE_URL}/chat/${postingId}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message: text })
+        });
+        if (!res.ok) {
+          const errBody = await res.json().catch(() => ({}));
+          throw new Error(errBody.detail || `Server responded ${res.status}`);
+        }
+        const result = await res.json();
+        postingChatMessages.splice(postingChatMessages.indexOf(thinkingMsg), 1);
+        postingChatMessages.push({ role: 'assistant', text: result.reply });
+      } catch (err) {
+        postingChatMessages.splice(postingChatMessages.indexOf(thinkingMsg), 1);
+        postingChatMessages.push({ role: 'assistant', text: `Sorry, something went wrong: ${err.message}` });
+      } finally {
+        renderPostingChatLog();
+        sendBtn.disabled = false;
+        input.disabled = false;
+        input.focus();
+      }
+    }
+
+    async function deletePosting() {
+      if (!confirm("Are you sure? This will also remove this posting from your synced Google Sheet and can't be undone.")) return;
+
+      const btn = document.getElementById('delete-btn');
+      btn.disabled = true;
+      btn.textContent = 'Deleting...';
+
+      try {
+        const res = await fetch(`${BASE_URL}/postings/${postingId}`, { method: 'DELETE' });
+        if (!res.ok) {
+          const errBody = await res.json().catch(() => ({}));
+          throw new Error(errBody.detail || `Server responded ${res.status}`);
+        }
+        window.location.href = 'dashboard.html';
+      } catch (err) {
+        alert(`Delete failed: ${err.message}`);
+        btn.disabled = false;
+        btn.textContent = 'Delete Posting';
+      }
     }
 
     async function addTag(rawTag) {

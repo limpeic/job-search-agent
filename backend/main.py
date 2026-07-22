@@ -15,10 +15,10 @@ from database import (
     get_fit_cache, save_fit_cache, list_postings_with_fit, get_posting_with_fit,
     update_posting_fields, get_all_tags, get_tag_stats, save_required_skills,
     get_all_known_content_hashes, insert_discovered_posting, list_discovered_postings_with_fit,
-    approve_discovered_postings, dismiss_discovered_postings
+    approve_discovered_postings, dismiss_discovered_postings, delete_posting
 )
 from resume import load_resume_data, get_resume_data_hash
-from sheets_sync import sync_tracker_to_sheet
+from sheets_sync import sync_tracker_to_sheet, delete_row_from_sheet
 from hashing import compute_content_hash
 from keywords import load_search_keywords, save_search_keywords
 from sources import SOURCES
@@ -26,6 +26,7 @@ from tailoring import (
     generate_tailored_resume, quick_fit_check, get_prompt_hash, TAILORING_SYSTEM_PROMPT,
     extract_required_skills, REQUIRED_SKILLS_PROMPT
 )
+from chat import run_dashboard_chat, run_posting_chat
 
 app = FastAPI()  # creates the app
 
@@ -141,6 +142,58 @@ async def sync_sheet():
         return await asyncio.to_thread(sync_tracker_to_sheet, postings)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Sheet sync failed: {e}")
+
+def _delete_resume_file(resume_file_path):
+    if not resume_file_path:
+        return
+    file_path = os.path.join("static", resume_file_path)
+    if os.path.exists(file_path):
+        os.remove(file_path)
+
+# Sequential on purpose (used by both the single and bulk endpoints): each
+# deletion needs an up-to-date row-number lookup from the Sheet, and
+# deleting a row shifts every row below it, so doing these concurrently
+# would delete the wrong rows out from under each other.
+def _delete_postings(ids):
+    results = []
+    for posting_id in ids:
+        row = delete_posting(posting_id)
+        if not row:
+            results.append({"id": posting_id, "found": False})
+            continue
+
+        _delete_resume_file(row.get("resume_file_path"))
+
+        sheet_row_removed = False
+        try:
+            sheet_row_removed = delete_row_from_sheet(row["content_hash"])["deleted"]
+        except Exception as e:
+            # Sheets sync is optional and best-effort — a posting that was
+            # never synced, or a sheet that isn't configured, shouldn't block
+            # the local delete that the user is actually waiting on.
+            print(f"Sheet row delete failed for posting {posting_id}: {e}")
+
+        results.append({"id": posting_id, "found": True, "sheet_row_removed": sheet_row_removed})
+    return results
+
+@app.delete("/postings/{posting_id}")
+async def delete_posting_endpoint(posting_id: int):
+    result = (await asyncio.to_thread(_delete_postings, [posting_id]))[0]
+    if not result["found"]:
+        raise HTTPException(status_code=404, detail="Posting not found")
+    return {"id": posting_id, "sheet_row_removed": result["sheet_row_removed"]}
+
+class DeletePostingsRequest(BaseModel):
+    ids: List[int]
+
+@app.post("/postings/delete")
+async def bulk_delete_postings(request: DeletePostingsRequest):
+    results = await asyncio.to_thread(_delete_postings, request.ids)
+    return {
+        "deleted": [r["id"] for r in results if r["found"]],
+        "not_found": [r["id"] for r in results if not r["found"]],
+        "sheet_removed_count": sum(1 for r in results if r["found"] and r["sheet_row_removed"])
+    }
 
 @app.get("/tags")
 def list_tags():
@@ -381,6 +434,33 @@ def approve_discovered(request: DiscoveredIdsRequest):
 def dismiss_discovered(request: DiscoveredIdsRequest):
     dismiss_discovered_postings(request.ids)
     return {"dismissed": request.ids}
+
+# In-memory only, per the lightweight scope of this feature — conversations
+# reset on server restart and aren't meant to survive a page reload either.
+_dashboard_chat_history = []
+_posting_chat_histories = {}  # posting_id -> history list
+
+class ChatRequest(BaseModel):
+    message: str
+
+@app.post("/chat")
+async def chat_endpoint(request: ChatRequest):
+    reply = await asyncio.to_thread(run_dashboard_chat, _dashboard_chat_history, request.message)
+    return {"reply": reply}
+
+@app.post("/chat/{posting_id}")
+async def posting_chat_endpoint(posting_id: int, request: ChatRequest):
+    posting = get_posting_with_fit(posting_id)
+    if not posting:
+        raise HTTPException(status_code=404, detail="Posting not found")
+
+    if not posting.get("tailored_resume_json"):
+        return {"reply": "There's no tailored resume for this posting yet — generate one first with the \"Generate / Refresh Tailored Resume\" button above, and I can help explain it once it's ready."}
+
+    tailored = json.loads(posting["tailored_resume_json"])
+    history = _posting_chat_histories.setdefault(posting_id, [])
+    reply = await asyncio.to_thread(run_posting_chat, history, request.message, posting, tailored)
+    return {"reply": reply}
 
 # app.mount ->"mount" means attaching a whole mini-application (in this case, a static file server) onto a specific URL path of your main app, rather than defining one route at a time like you've done with @app.get(...)
 app.mount("/dashboard", StaticFiles(directory="static", html=True), name="dashboard")   # sets up a /dashboard URL on your server that directly serves the files sitting in your static folder, so visiting http://localhost:8000/dashboard/dashboard.html shows your dashboard.html page as-is.

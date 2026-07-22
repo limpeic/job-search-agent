@@ -6,10 +6,11 @@
 
 | File | Responsibility |
 |---|---|
-| `main.py` | Every HTTP endpoint. Owns routing and orchestration only — it wires `database.py`, `tailoring.py`, and `sources/` together and enforces the manual-review gates (nothing here talks to SQLite or an AI API directly except through those modules). |
+| `main.py` | Every HTTP endpoint. Owns routing and orchestration only — it wires `database.py`, `tailoring.py`, `chat.py`, and `sources/` together and enforces the manual-review gates (nothing here talks to SQLite or an AI API directly except through those modules). |
 | `database.py` | The entire SQLite access layer: schema definition and migrations (`init_db()`), and every read/write query in the system. No other file imports `sqlite3` directly. |
 | `resume.py` | Loads `resume_data.json` and computes its content hash — the hash is what lets cache invalidation detect "you edited your resume." |
 | `tailoring.py` | The only file that calls Claude or DeepSeek for resume/fit content. Owns `build_ai_payload()` (PII stripping), both system prompts, and response parsing (including defensively stripping markdown code fences before `json.loads`). |
+| `chat.py` | The two conversational chat features, both DeepSeek-only. `run_dashboard_chat()` runs a real tool-calling loop: DeepSeek decides for itself when to call the `get_postings` tool (a read-only summary — title, company, status, tags, fit score, dates) and the loop feeds results back until it has enough to answer. This is the one place in the codebase where the model chooses what data it needs rather than being handed it upfront — it has to answer arbitrarily many different questions and there's no way to predict in advance which fields any given one needs. `run_posting_chat()` skips tool-calling entirely: one posting's tailored resume JSON is already small enough to hand over directly as context, so a lookup loop would only add latency for nothing. Neither function has a write path — both can only read and explain. |
 | `hashing.py` | One function, `compute_content_hash(title, company, url)` — the single dedup-hash implementation shared by the extension-import path, `/quick-fit`, and the discovery path, so all three can never silently compute different hashes for the same real posting. |
 | `keywords.py` | Flat-file load/save for `search_keywords.json` — the user-managed keyword list a discovery scan searches. |
 | `sheets_sync.py` | The only file that talks to the Google Sheets API. |
@@ -18,11 +19,14 @@
 | `sources/__init__.py` | The `SOURCES` registry `main.py` loops over. |
 | `static/common.js` | Shared frontend constants (`API_KEY`, `BASE_URL`) and rendering helpers (`escapeHtml`, `tagColor`, `renderFitResultHtml`, `renderTailoredResultHtml`) used by more than one page. |
 | `static/dashboard.html` | Main list view: inline fit scores, tags, filtering/search, multi-select (bulk tag, compare), stats, sheet sync, and the discovery scan trigger. |
-| `static/posting.html` | Single-posting detail page: full description, fit section, tailored-resume generation, and all tracker fields. |
+| `static/chat.html` | Dashboard-wide chat page — free-text Q&A over your tracked postings via `POST /chat`. |
+| `static/posting.html` | Single-posting detail page: full description, fit section, tailored-resume generation, all tracker fields, and (once a tailored resume exists for that posting) an embedded chat scoped to it via `POST /chat/{posting_id}`. |
 | `static/discovered.html` | The discovery review queue: approve/dismiss scraped postings before they become real tracked postings. |
 | `static/settings.html` | Discovery keyword management. |
 
 There is no frontend build step — every `static/*.html` file is plain HTML with an inline `<script>` block, loaded directly by the browser, calling the FastAPI backend with `fetch()`. `main.py` serves the whole `static/` directory at `/dashboard` via `StaticFiles`.
+
+`POST /chat` and `POST /chat/{posting_id}` (both routed in `main.py`, logic in `chat.py`) hold conversation history in plain in-memory Python state — one global list for the dashboard chat, one dict keyed by `posting_id` for per-posting chats — with no database table behind either. That's a deliberate scope call: history resets on server restart and doesn't survive a page reload. Unlike a fit score or a tailored resume, a chat transcript isn't an artifact anything else in the system depends on — losing it costs nothing, so it wasn't worth a schema, a table, and the migration overhead that durability would add for a lightweight, demonstration-scoped feature.
 
 ### `extension/`
 

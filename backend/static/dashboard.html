@@ -7,6 +7,7 @@
     .toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; flex-wrap: wrap; }
     .toolbar select, .toolbar button { padding: 6px 10px; border-radius: 6px; border: 1px solid #ccc; }
     .posting { border: 1px solid #ddd; border-radius: 8px; padding: 16px; margin-bottom: 12px; }
+    .posting.status-applied { opacity: 0.55; background: #f3f4f6; border-color: #e5e7eb; }
     .posting-top { display: flex; align-items: flex-start; gap: 10px; }
     .posting-top input[type="checkbox"] { margin-top: 4px; }
     .posting h3 { margin: 0 0 4px 0; }
@@ -19,6 +20,8 @@
     .fit-mid { background: #fef9c3; color: #854d0e; }
     .fit-low { background: #fee2e2; color: #991b1b; }
     .btn-fit { background: #16a34a; color: white; border: none; padding: 6px 12px; border-radius: 4px; cursor: pointer; }
+    .btn-danger { background: #dc2626; color: white; border: none; padding: 6px 12px; border-radius: 4px; cursor: pointer; }
+    .btn-danger:disabled { background: #f3a6a6; cursor: not-allowed; }
     .status-select { padding: 4px 6px; border-radius: 4px; }
     .tags { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
     .tag-chip { padding: 2px 8px; border-radius: 12px; font-size: 12px; display: flex; align-items: center; gap: 4px; }
@@ -38,13 +41,22 @@
   <div class="toolbar">
     <a href="discovered.html">Discovered Jobs</a>
     <a href="settings.html">Search Settings</a>
+    <a href="chat.html">Chat</a>
   </div>
 
   <div class="toolbar">
     <select id="tag-filter"><option value="">All tags</option></select>
+    <select id="status-filter">
+      <option value="">All statuses</option>
+      <option value="saved">saved</option>
+      <option value="applied">applied</option>
+      <option value="interview">interview</option>
+      <option value="rejected">rejected</option>
+    </select>
     <input type="text" id="search-box" placeholder="Search title or company..." style="padding:6px 8px;border-radius:6px;border:1px solid #ccc;">
     <label class="select-all-label"><input type="checkbox" id="select-all-checkbox"> Select all</label>
     <button id="compare-btn" disabled>Compare Selected (0)</button>
+    <button id="delete-selected-btn" class="btn-danger" disabled>Delete Selected (0)</button>
     <button id="stats-btn">Show Stats</button>
     <button id="sync-sheet-btn">Sync to Sheets</button>
     <label style="display:flex;align-items:center;gap:4px;font-size:13px;color:#444;">
@@ -74,6 +86,7 @@
     let allTags = [];
     let visiblePostings = [];
     let currentTagFilter = '';
+    let currentStatusFilter = '';
     let currentSearchQuery = '';
     const selectedIds = new Set();
 
@@ -99,15 +112,16 @@
         allTags.map(t => `<option value="${escapeHtml(t)}">`).join('');
     }
 
-    // Every mutation handler re-renders through this so the active tag
-    // filter and search query survive edits made while filtered (tagging, status, fit checks).
+    // Every mutation handler re-renders through this so the active tag/status
+    // filters and search query survive edits made while filtered (tagging, status, fit checks).
     function renderFiltered() {
       visiblePostings = allPostings.filter(p => {
         const matchesTag = !currentTagFilter || (p.tags || '').split(',').map(t => t.trim()).includes(currentTagFilter);
+        const matchesStatus = !currentStatusFilter || p.status === currentStatusFilter;
         const matchesSearch = !currentSearchQuery ||
           (p.title || '').toLowerCase().includes(currentSearchQuery) ||
           (p.company || '').toLowerCase().includes(currentSearchQuery);
-        return matchesTag && matchesSearch;
+        return matchesTag && matchesStatus && matchesSearch;
       });
       renderPostings(visiblePostings);
     }
@@ -115,6 +129,9 @@
     function updateSelectionUI() {
       document.getElementById('compare-btn').textContent = `Compare Selected (${selectedIds.size})`;
       document.getElementById('compare-btn').disabled = selectedIds.size < 2;
+
+      document.getElementById('delete-selected-btn').textContent = `Delete Selected (${selectedIds.size})`;
+      document.getElementById('delete-selected-btn').disabled = selectedIds.size === 0;
 
       document.getElementById('bulk-tag-toolbar').style.display = selectedIds.size > 0 ? 'flex' : 'none';
 
@@ -150,7 +167,7 @@
           : `<button class="btn-fit" onclick="checkFit(${p.id})">Check Fit</button>`;
 
         return `
-        <div class="posting" id="posting-${p.id}">
+        <div class="posting ${p.status === 'applied' ? 'status-applied' : ''}" id="posting-${p.id}">
           <div class="posting-top">
             <input type="checkbox" ${selectedIds.has(p.id) ? 'checked' : ''} onchange="toggleSelect(${p.id}, this.checked)">
             <div style="flex:1;">
@@ -182,6 +199,11 @@
 
     document.getElementById('tag-filter').addEventListener('change', (e) => {
       currentTagFilter = e.target.value;
+      renderFiltered();
+    });
+
+    document.getElementById('status-filter').addEventListener('change', (e) => {
+      currentStatusFilter = e.target.value;
       renderFiltered();
     });
 
@@ -248,6 +270,7 @@
       const updated = await patchPosting(postingId, { status });
       const posting = allPostings.find(p => p.id === postingId);
       posting.status = updated.status;
+      renderFiltered();
     }
 
     function currentTags(postingId) {
@@ -312,6 +335,40 @@
 
     document.getElementById('bulk-tag-input').addEventListener('keydown', (e) => {
       if (e.key === 'Enter') document.getElementById('bulk-tag-btn').click();
+    });
+
+    document.getElementById('delete-selected-btn').addEventListener('click', async () => {
+      const ids = Array.from(selectedIds);
+      if (ids.length === 0) return;
+
+      const count = ids.length;
+      const noun = count === 1 ? 'this posting' : `these ${count} postings`;
+      if (!confirm(`Are you sure? This will also remove ${noun} from your synced Google Sheet and can't be undone.`)) return;
+
+      const btn = document.getElementById('delete-selected-btn');
+      btn.disabled = true;
+      btn.textContent = 'Deleting...';
+
+      try {
+        const res = await fetch(`${BASE_URL}/postings/delete`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ids })
+        });
+        if (!res.ok) {
+          const errBody = await res.json().catch(() => ({}));
+          throw new Error(errBody.detail || `Server responded ${res.status}`);
+        }
+        const result = await res.json();
+        allPostings = allPostings.filter(p => !result.deleted.includes(p.id));
+        result.deleted.forEach(id => selectedIds.delete(id));
+        renderFiltered();
+      } catch (err) {
+        alert(`Delete failed: ${err.message}`);
+      } finally {
+        btn.disabled = selectedIds.size === 0;
+        btn.textContent = `Delete Selected (${selectedIds.size})`;
+      }
     });
 
     document.getElementById('compare-btn').addEventListener('click', async () => {

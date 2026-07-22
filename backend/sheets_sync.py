@@ -27,9 +27,16 @@ def _get_service():
     return build("sheets", "v4", credentials=creds)
 
 
-def _get_sheet_title(service):
+def _get_sheet_metadata(service):
     metadata = service.spreadsheets().get(spreadsheetId=SHEET_ID).execute()
-    return metadata["sheets"][0]["properties"]["title"]
+    props = metadata["sheets"][0]["properties"]
+    return props["sheetId"], props["title"]
+
+
+def _fetch_existing_rows(service, sheet_title):
+    return service.spreadsheets().values().get(
+        spreadsheetId=SHEET_ID, range=f"{sheet_title}!A1:J"
+    ).execute().get("values", [])
 
 
 def _posting_to_row(posting):
@@ -47,11 +54,8 @@ def sync_tracker_to_sheet(postings):
     update rows in place instead of duplicating them.
     """
     service = _get_service()
-    sheet_title = _get_sheet_title(service)
-
-    existing = service.spreadsheets().values().get(
-        spreadsheetId=SHEET_ID, range=f"{sheet_title}!A1:J"
-    ).execute().get("values", [])
+    _, sheet_title = _get_sheet_metadata(service)
+    existing = _fetch_existing_rows(service, sheet_title)
 
     # content_hash is always the last populated cell in a data row, since it's
     # never blank and it's the last column — safe to key off row[-1].
@@ -88,3 +92,35 @@ def sync_tracker_to_sheet(postings):
         ).execute()
 
     return {"updated": updated_count, "added": len(new_rows), "sheet_url": get_sheet_url()}
+
+
+def delete_row_from_sheet(content_hash):
+    """Removes the tracker row matching content_hash, if one exists.
+
+    Returns {"deleted": False} rather than raising when the posting was
+    never synced — deleting a posting that has no Sheet row yet is a no-op,
+    not an error.
+    """
+    service = _get_service()
+    sheet_id, sheet_title = _get_sheet_metadata(service)
+    existing = _fetch_existing_rows(service, sheet_title)
+
+    hash_to_row = {row[-1]: i for i, row in enumerate(existing[1:], start=2) if row}
+    row_num = hash_to_row.get(content_hash)
+    if not row_num:
+        return {"deleted": False}
+
+    service.spreadsheets().batchUpdate(
+        spreadsheetId=SHEET_ID,
+        body={"requests": [{
+            "deleteDimension": {
+                "range": {
+                    "sheetId": sheet_id,
+                    "dimension": "ROWS",
+                    "startIndex": row_num - 1,  # deleteDimension is 0-indexed
+                    "endIndex": row_num
+                }
+            }
+        }]}
+    ).execute()
+    return {"deleted": True}

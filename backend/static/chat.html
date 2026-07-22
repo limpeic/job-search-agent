@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Dashboard Chat</title>
+  <style>
+    body { font-family: -apple-system, sans-serif; max-width: 720px; margin: 40px auto; padding: 0 20px; }
+    a.back { display: inline-block; margin-bottom: 16px; color: #2563eb; text-decoration: none; }
+    #chat-log { border: 1px solid #ddd; border-radius: 8px; padding: 16px; height: 60vh; overflow-y: auto; margin-bottom: 12px; background: #fafafa; }
+    .msg { margin-bottom: 14px; line-height: 1.5; }
+    .msg .role { font-weight: 600; font-size: 13px; margin-bottom: 2px; }
+    .msg.user .role { color: #2563eb; }
+    .msg.assistant .role { color: #166534; }
+    .msg .bubble { white-space: pre-wrap; font-size: 14px; }
+    .msg.thinking .bubble { color: #888; font-style: italic; }
+    .chat-input-row { display: flex; gap: 8px; }
+    #chat-input { flex: 1; padding: 8px 10px; border-radius: 6px; border: 1px solid #ccc; font-family: inherit; font-size: 14px; }
+    #chat-send { background: #2563eb; color: white; border: none; padding: 8px 16px; border-radius: 6px; cursor: pointer; }
+    #chat-send:disabled { background: #93c5fd; cursor: not-allowed; }
+  </style>
+</head>
+<body>
+  <a class="back" href="dashboard.html">&larr; Back to dashboard</a>
+  <h1>Ask about your postings</h1>
+  <div id="chat-log"></div>
+  <div class="chat-input-row">
+    <input type="text" id="chat-input" placeholder="e.g. Which postings mention Power BI?">
+    <button id="chat-send">Send</button>
+  </div>
+
+  <script src="common.js"></script>
+  <script>
+    const log = document.getElementById('chat-log');
+    const input = document.getElementById('chat-input');
+    const sendBtn = document.getElementById('chat-send');
+
+    function appendMessage(role, text) {
+      const div = document.createElement('div');
+      div.className = `msg ${role}`;
+      div.innerHTML = `<div class="role">${role === 'user' ? 'You' : 'Assistant'}</div><div class="bubble">${escapeHtml(text)}</div>`;
+      log.appendChild(div);
+      log.scrollTop = log.scrollHeight;
+      return div;
+    }
+
+    async function sendMessage() {
+      const text = input.value.trim();
+      if (!text) return;
+      input.value = '';
+      appendMessage('user', text);
+
+      const thinkingEl = appendMessage('assistant', 'Thinking...');
+      thinkingEl.classList.add('thinking');
+      sendBtn.disabled = true;
+      input.disabled = true;
+
+      try {
+        const res = await fetch(`${BASE_URL}/chat`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message: text })
+        });
+        if (!res.ok) {
+          const errBody = await res.json().catch(() => ({}));
+          throw new Error(errBody.detail || `Server responded ${res.status}`);
+        }
+        const result = await res.json();
+        thinkingEl.remove();
+        appendMessage('assistant', result.reply);
+      } catch (err) {
+        thinkingEl.remove();
+        appendMessage('assistant', `Sorry, something went wrong: ${err.message}`);
+      } finally {
+        sendBtn.disabled = false;
+        input.disabled = false;
+        input.focus();
+      }
+    }
+
+    sendBtn.addEventListener('click', sendMessage);
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') sendMessage(); });
+
+    appendMessage('assistant', "Hi! Ask me anything about your tracked postings — which ones mention a specific skill, how many you've applied to recently, which tag has the best interview rate, that kind of thing.");
+    input.focus();
+  </script>
+</body>
+</html>
